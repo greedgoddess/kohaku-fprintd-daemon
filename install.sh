@@ -7,6 +7,13 @@
 #   sudo ./install.sh --uninstall [--purge]    remove (--purge: also seed + templates)
 #   --allow-untested-board                     with install or --check: accept a board
 #                                              other than Kohaku, at your own risk
+#   --non-interactive                          with install or --check: never prompt;
+#                                              exit codes below tell the caller why it stopped
+#
+# Exit codes: 0 success; 1 requirement not met or installation failed (rolled back);
+# 2 unknown option. With --non-interactive also: 3 S0ix not yet reached since boot
+# (suspend once and retry); 4 a reader supported by the stock fprintd is connected.
+# Nothing is changed in cases 1 to 4.
 #
 # Supported configuration - anything else is refused:
 #   * the Samsung Galaxy Chromebook (Kohaku) with a ChromeOS fingerprint MCU (/dev/cros_fp);
@@ -27,9 +34,14 @@ D="${FPRINTD_DESTDIR:-}"      # path prefix for testing install/uninstall; empty
 
 # [doc:ins-options]
 ALLOW_UNTESTED_BOARD=no
+NON_INTERACTIVE=no
 args=()
 for a in "$@"; do
-    if [ "$a" = --allow-untested-board ]; then ALLOW_UNTESTED_BOARD=yes; else args+=("$a"); fi
+    case "$a" in
+        --allow-untested-board) ALLOW_UNTESTED_BOARD=yes ;;
+        --non-interactive)      NON_INTERACTIVE=yes ;;
+        *)                      args+=("$a") ;;
+    esac
 done
 set -- "${args[@]+"${args[@]}"}"
 
@@ -38,11 +50,17 @@ BIN=$D/usr/local/libexec/cros-fprintd
 UNIT=$D/etc/systemd/system/cros-fprintd.service
 DROPIN_DIR=$D/etc/systemd/system/cros-fprintd.service.d
 UDEV_RULE=$D/etc/udev/rules.d/70-cros-fprintd.rules
+VERSION_DIR=$D/usr/local/share/cros-fprintd
+VERSION_FILE=$VERSION_DIR/VERSION
 STATE=$D/var/lib/cros-fprintd
 OWNER=()
 [ "$(id -u)" -ne 0 ] || OWNER=(-o root -g root)
 
 FAILED=0
+S0IX_PENDING=0
+# [doc:ins-exit-codes]
+EXIT_S0IX_PENDING=3
+EXIT_READER_PRESENT=4
 ok()  { printf '  [ok]   %s\n' "$*"; }
 bad() { printf '  [FAIL] %s\n' "$*"; FAILED=1; }
 
@@ -121,6 +139,11 @@ check_s0ix_works() {
         ok "S0ix reached since boot ($before us)"
         return
     fi
+    if [ "$NON_INTERACTIVE" = yes ]; then
+        printf '  [wait] %s\n' "S0ix not reached since boot; suspend once (s2idle), then run again"
+        S0IX_PENDING=1
+        return
+    fi
     echo "  S0ix has not been entered since boot, so it needs a short test: the laptop"
     echo "  suspends for about 20 seconds and wakes up by itself (press a key if not)."
     read -r -p "  Run the suspend test now? [y/N] " ans || ans=""
@@ -162,6 +185,11 @@ check_all() {
         echo
         echo "Requirements not met - this configuration is not supported, nothing was installed."
         return 1
+    fi
+    if [ "$S0IX_PENDING" -ne 0 ]; then
+        echo
+        echo "S0ix not verified yet - nothing was installed. Suspend once, then run again."
+        return "$EXIT_S0IX_PENDING"
     fi
     echo "All requirements met."
     local readers
@@ -214,7 +242,8 @@ case "${1:-}" in
             systemctl unmask fprintd.service 2>/dev/null || true
             echo "unmasked the stock fprintd service (its state before installation wasn't recorded)"
         fi
-        rm -f "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf"
+        rm -f "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf" "$VERSION_FILE"
+        rmdir "$VERSION_DIR" 2>/dev/null || true
         if rmdir "$DROPIN_DIR" 2>/dev/null || [ ! -d "$DROPIN_DIR" ]; then :; else
             echo "left $DROPIN_DIR in place: it contains drop-ins this installer didn't create"
         fi
@@ -229,15 +258,17 @@ case "${1:-}" in
         echo "Uninstalled. To turn off fingerprint in PAM: sudo authselect disable-feature with-fingerprint"
         exit 0 ;;
     --check)
-        if check_all; then exit 0; else exit 1; fi ;;
+        rc=0; check_all || rc=$?
+        exit "$rc" ;;
 esac
 
-[ -z "${1:-}" ] || { echo "unknown option: $1 (use --check, --uninstall or --allow-untested-board)" >&2; exit 2; }
+[ -z "${1:-}" ] || { echo "unknown option: $1 (use --check, --uninstall, --allow-untested-board or --non-interactive)" >&2; exit 2; }
 for f in cros-fprintd systemd/cros-fprintd.service udev/70-cros-fprintd.rules; do
     [ -f "$HERE/$f" ] || { echo "missing $HERE/$f" >&2; exit 1; }
 done
 
-check_all
+rc=0; check_all || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
 [ -z "$R" ] || [ -n "$D" ] || { echo "(test mode: stopping before installing)"; exit 0; }
 
 dnf install -y fprintd fprintd-pam python3-gobject
@@ -250,6 +281,10 @@ if [ -n "$READERS" ]; then
     printf '%s\n' "$READERS" | sed 's/^/    /'
     echo "cros-fprintd replaces the stock fprintd service (it gets masked), so this reader"
     echo "won't work while cros-fprintd is installed. Uninstalling restores it."
+    if [ "$NON_INTERACTIVE" = yes ]; then
+        echo "Not installing without confirmation (--non-interactive). Nothing was changed."
+        exit "$EXIT_READER_PRESENT"
+    fi
     read -r -p "Install anyway? [y/N] " ans || ans=""
     case "$ans" in
         [yY]*) ;;
@@ -275,7 +310,7 @@ STATE_FILE_EXISTED=no
 BACKUP="$(mktemp -d)"
 WAS_ACTIVE=no
 systemctl is-active --quiet cros-fprintd.service && WAS_ACTIVE=yes
-for f in "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf"; do
+for f in "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf" "$VERSION_FILE"; do
     if [ -e "$f" ]; then cp -a "$f" "$BACKUP/$(basename "$f")"; fi
 done
 
@@ -284,7 +319,7 @@ rollback() {
     trap - ERR
     echo >&2
     echo "Installation failed - restoring the previous state." >&2
-    for f in "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf"; do
+    for f in "$BIN" "$UNIT" "$UDEV_RULE" "$DROPIN_DIR/stop-on-suspend.conf" "$VERSION_FILE"; do
         if [ -e "$BACKUP/$(basename "$f")" ]; then
             install -d "$(dirname "$f")"
             cp -a "$BACKUP/$(basename "$f")" "$f"
@@ -292,6 +327,7 @@ rollback() {
             rm -f "$f"
         fi
     done
+    rmdir "$VERSION_DIR" 2>/dev/null || true
     restore_fprintd "${PREV_ENABLED:-unknown}" "${PREV_ACTIVE:-inactive}"
     [ "$STATE_FILE_EXISTED" = yes ] || rm -f "$FPRINTD_STATE_FILE"
     udevadm control --reload-rules 2>/dev/null || true
@@ -312,6 +348,15 @@ trap rollback ERR
 install -D "${OWNER[@]}" -m 0755 "$HERE/cros-fprintd" "$BIN"
 install -D "${OWNER[@]}" -m 0644 "$HERE/systemd/cros-fprintd.service" "$UNIT"
 install -D "${OWNER[@]}" -m 0644 "$HERE/udev/70-cros-fprintd.rules" "$UDEV_RULE"
+# [doc:ins-version]
+# A release tarball carries VERSION ("<tag> <commit>"); a source checkout doesn't, so an
+# older version file is removed rather than left describing a different version.
+if [ -f "$HERE/VERSION" ]; then
+    install -D "${OWNER[@]}" -m 0644 "$HERE/VERSION" "$VERSION_FILE"
+else
+    rm -f "$VERSION_FILE"
+    rmdir "$VERSION_DIR" 2>/dev/null || true
+fi
 udevadm control --reload-rules
 # Older versions stopped the daemon before suspend (for S3); with s2idle it must keep running.
 rm -f "$DROPIN_DIR/stop-on-suspend.conf"

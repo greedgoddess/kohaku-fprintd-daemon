@@ -49,17 +49,19 @@ This page explains each one; link to an entry as `docs/CODE.md#<id>`, and search
 | ID | What and why |
 |---|---|
 | <a id="ins-config"></a>`ins-config` | Minimum firmware and the test-only path prefixes (`FPRINTD_CHECK_ROOT`, `FPRINTD_DESTDIR`). |
-| <a id="ins-options"></a>`ins-options` | Reads `--allow-untested-board`; the remaining arguments select install, `--check` or `--uninstall`. |
+| <a id="ins-options"></a>`ins-options` | Reads `--allow-untested-board` and `--non-interactive`; the remaining arguments select install, `--check` or `--uninstall`. |
+| <a id="ins-exit-codes"></a>`ins-exit-codes` | Exit codes for unattended callers: 3 when S0ix hasn't been reached since boot, 4 when a reader the stock fprintd supports is connected. Both only with `--non-interactive`; nothing is changed. |
 | <a id="ins-board"></a>`ins-board` | Board check: Google Kohaku passes; other boards fail unless `--allow-untested-board` turns it into a warning. |
 | <a id="ins-checks"></a>`ins-checks` | Requirement checks: chip, firmware version, FADT S0ix flag, LPS0 device, default sleep mode. |
-| <a id="ins-s0ix-test"></a>`ins-s0ix-test` | Proves S0ix works: residency since boot, or a 20-second test suspend. |
+| <a id="ins-s0ix-test"></a>`ins-s0ix-test` | Proves S0ix works: residency since boot, or a 20-second test suspend. With `--non-interactive` it doesn't suspend and reports S0ix as pending instead. |
 | <a id="ins-readers"></a>`ins-readers` | Finds connected readers the stock fprintd supports, using libfprint's hardware database. |
 | <a id="ins-fprintd-state"></a>`ins-fprintd-state` | Which stock fprintd states can be restored, and how each is restored. |
 | <a id="ins-uninstall"></a>`ins-uninstall` | Removes only the project's files and restores the recorded fprintd state. |
-| <a id="ins-reader-question"></a>`ins-reader-question` | Asks before masking fprintd when one of its readers is connected. |
+| <a id="ins-reader-question"></a>`ins-reader-question` | Asks before masking fprintd when one of its readers is connected; with `--non-interactive` it stops with exit code 4. |
 | <a id="ins-prev-state"></a>`ins-prev-state` | Records fprintd's state and refuses states that can't be restored exactly. |
 | <a id="ins-rollback"></a>`ins-rollback` | Restores files and fprintd's state if any later step fails. |
 | <a id="ins-install"></a>`ins-install` | Installs the daemon, unit and udev rule, then masks the stock fprintd. |
+| <a id="ins-version"></a>`ins-version` | Installs the release tarball's `VERSION` file to `/usr/local/share/cros-fprintd/VERSION`; removes an old one when installing from a tree without it. |
 | <a id="ins-record"></a>`ins-record` | Writes the state record atomically while rollback is still possible. |
 
 ## Service unit ([`systemd/cros-fprintd.service`](../systemd/cros-fprintd.service))

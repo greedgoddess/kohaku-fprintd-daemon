@@ -70,6 +70,8 @@ sudo authselect enable-feature with-fingerprint && sudo authselect apply-changes
 fprintd-enroll && fprintd-verify
 ```
 
+**Unattended install** (for configuration management): `sudo ./install.sh --non-interactive` never prompts. Besides 0 (installed) and 1 (requirement not met or installation failed, rolled back), it exits with 3 when S0ix hasn't been reached since boot (suspend once, then run it again) and with 4 when a reader supported by the stock `fprintd` is connected. Nothing is changed in cases 1, 3 and 4. `--check --non-interactive` uses the same codes. Running the installer over an existing installation upgrades it and keeps the enrolled fingers. The installed release is recorded in `/usr/local/share/cros-fprintd/VERSION` as `<tag> <commit>`.
+
 **Uninstall:** `sudo ./install.sh --uninstall`. Add `--purge` to also delete the enrolled fingers. The stock `fprintd` is restored to its previous state.
 
 ## Troubleshooting

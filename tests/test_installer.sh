@@ -253,5 +253,69 @@ rm -rf "$D" "$T/svc"/*; touch "$T/svc/will_start"
 run; rc=$?
 check '[ $rc -eq 0 ] && ! grep -q "Install anyway" "$T/out"' "installs without asking"
 
+# --- unattended use: --non-interactive and its exit codes
+no_s0ix() { echo 0 > "$T/sys/sys/kernel/debug/pmc_core/slp_s0_residency_usec"; }
+
+echo "== --non-interactive, S0ix not yet reached: exit 3, no prompt, nothing changed"
+fake_sys "[s2idle] deep"; no_s0ix; rm -rf "$D" "$T/svc"/*; touch "$T/svc/will_start"
+run --non-interactive; rc=$?
+check '[ $rc -eq 3 ] && ! grep -q "needs a short test" "$T/out" && grep -q "S0ix not verified yet" "$T/out"' \
+      "exit 3 without asking"
+check '[ ! -e "$BIN" ] && [ ! -f "$T/svc/masked" ]' "nothing installed, fprintd untouched"
+FPRINTD_CHECK_ROOT="$T/sys" bash "$INSTALLER" --check --non-interactive </dev/null >"$T/out" 2>&1; rc=$?
+check '[ $rc -eq 3 ]' "--check --non-interactive also exits 3"
+
+echo "== without --non-interactive the S0ix case is unchanged (declined test: exit 1)"
+run; rc=$?
+check '[ $rc -eq 1 ] && grep -q "needs a short test" "$T/out" && [ ! -e "$BIN" ]' "asks, then exit 1"
+
+echo "== --non-interactive: an unmet requirement wins over S0ix pending (exit 1)"
+fake_sys "s2idle [deep]"; no_s0ix; rm -rf "$D" "$T/svc"/*
+run --non-interactive; rc=$?
+check '[ $rc -eq 1 ] && [ ! -e "$BIN" ]' "exit 1, nothing installed"
+
+echo "== --non-interactive, a reader the stock fprintd supports: exit 4, nothing changed"
+fake_sys "[s2idle] deep"; fake_hwdb; usb_device 1-2 27c6 5840
+rm -rf "$D" "$T/svc"/*; touch "$T/svc/will_start"
+echo y | FPRINTD_CHECK_ROOT="$T/sys" FPRINTD_DESTDIR="$D" bash "$INSTALLER" --non-interactive >"$T/out" 2>&1; rc=$?
+check '[ $rc -eq 4 ] && grep -q "27c6:5840 goodixmoc" "$T/out" && ! grep -q "Install anyway" "$T/out"' \
+      "exit 4 without reading an answer"
+check '[ ! -e "$BIN" ] && [ ! -f "$T/svc/masked" ]' "nothing installed, fprintd untouched"
+rm -rf "$T/sys/sys/bus/usb/devices"
+
+echo "== --non-interactive, all requirements met: installs"
+fake_sys "[s2idle] deep"; rm -rf "$D" "$T/svc"/*; touch "$T/svc/will_start"
+run --non-interactive; rc=$?
+check '[ $rc -eq 0 ] && [ -e "$BIN" ] && [ -f "$T/svc/masked" ]' "installed"
+
+# --- installed version file, from a release tree that carries VERSION
+SRC="$T/src"; VER=$D/usr/local/share/cros-fprintd/VERSION
+rm -rf "$SRC"; mkdir -p "$SRC/systemd" "$SRC/udev"
+cp "$INSTALLER" "$HERE/../cros-fprintd" "$SRC/"
+cp "$HERE/../systemd/cros-fprintd.service" "$SRC/systemd/"; cp "$HERE/../udev/70-cros-fprintd.rules" "$SRC/udev/"
+run_src() { FPRINTD_CHECK_ROOT="$T/sys" FPRINTD_DESTDIR="$D" bash "$SRC/install.sh" "$@" </dev/null >"$T/out" 2>&1; }
+
+echo "== a release tree's VERSION is installed"
+echo "v9.9.9-test 0000000000000000000000000000000000000000" > "$SRC/VERSION"
+rm -rf "$D" "$T/svc"/*; touch "$T/svc/will_start"
+run_src --non-interactive; rc=$?
+check '[ $rc -eq 0 ] && cmp -s "$VER" "$SRC/VERSION"' "VERSION installed"
+
+echo "== failed upgrade restores the previous VERSION"
+echo "v9.9.10-test 1111111111111111111111111111111111111111" > "$SRC/VERSION"
+rm -f "$T/svc/will_start"
+run_src --non-interactive; rc=$?
+check '[ $rc -eq 1 ] && grep -q "^v9.9.9-test " "$VER"' "previous VERSION restored"
+
+echo "== install from a tree without VERSION removes the old one"
+rm -f "$SRC/VERSION"; touch "$T/svc/will_start"
+run_src --non-interactive; rc=$?
+check '[ $rc -eq 0 ] && [ ! -e "$VER" ]' "stale VERSION removed"
+
+echo "== uninstall removes VERSION and its folder"
+echo "v9.9.9-test 0000000000000000000000000000000000000000" > "$SRC/VERSION"
+run_src --non-interactive; run_src --uninstall; rc=$?
+check '[ $rc -eq 0 ] && [ ! -e "$VER" ] && [ ! -d "$(dirname "$VER")" ]' "VERSION and folder removed"
+
 echo "RESULT: $([ $FAILED -eq 0 ] && echo "ALL PASSED" || echo FAILED)"
 exit $FAILED
