@@ -19,14 +19,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Exit 0 when net.reactivated.Fprint has an owner on the session bus (PyGObject, which the
+# daemon needs anyway, instead of the gdbus tool).
+HAS_OWNER='import sys
+from gi.repository import Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+r = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                  "NameHasOwner", GLib.Variant("(s)", ("net.reactivated.Fprint",)),
+                  GLib.VariantType("(b)"), Gio.DBusCallFlags.NONE, 2000, None)
+sys.exit(0 if r.unpack()[0] else 1)'
+
 start_daemon() {            # start_daemon <state dir> [VAR=value ...]
     local state=$1; shift
     env "$@" python3 "$HERE/fake_daemon.py" --state-dir "$state" -v 2>>"$LOG" &
     DPID=$!
     for _ in $(seq 100); do
-        if gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
-               --method org.freedesktop.DBus.NameHasOwner net.reactivated.Fprint 2>/dev/null \
-               | grep -q true; then
+        if python3 -c "$HAS_OWNER" 2>/dev/null; then
             return 0
         fi
         kill -0 "$DPID" 2>/dev/null || break

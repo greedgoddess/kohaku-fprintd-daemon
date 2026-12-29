@@ -1,5 +1,5 @@
-Derived from `docs/project/README.md`; that record counts where the two differ. As of 2026-11-29.
+Derived from `docs/project/README.md`; that record counts where the two differ. As of 2026-12-29.
 
-1. v1.0.0-alpha.3 is the current release. Branch `installer-non-interactive` adds unattended installs (exit codes 3 and 4) and an installed `VERSION` file. It is untested on the device, and the daemon test suites haven't run because this host lacks `python3-gi`.
-2. Next: install or approve `python3-gi` on this host, then review and merge the branch and release v1.0.0-alpha.4.
-3. Waiting for you: the `CLAUDE.md` seed, CI privacy checks, and the forum announcement.
+1. Branch `installer-non-interactive` (unattended installs with exit codes 3 and 4, installed `VERSION` file, new `AGENTS.md`) passes the full local test run and is pushed. It isn't tested on the device.
+2. Next, for you: review and merge it, then tag and publish v1.0.0-alpha.4. After that I tell the linked machine repository the release number.
+3. Waiting for you: approval of `AGENTS.md`, CI privacy checks, the forum announcement, and the optional GitHub cache purge.
